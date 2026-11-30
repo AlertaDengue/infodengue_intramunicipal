@@ -60,6 +60,7 @@ create_incidence_plot_novo <- function(nowcast_data, observed_data, weeks_limit,
   nowcast_window <- nowcast_data %>%
     dplyr::filter(.data$ano_epi >= start_week, .data$ano_epi <= weeks_limit)
 
+  cor_nowcasting <- "#486CD9"
   p_main <- ggplot2::ggplot() +
     ggplot2::geom_ribbon(
       data = observed_window,
@@ -87,12 +88,12 @@ create_incidence_plot_novo <- function(nowcast_data, observed_data, weeks_limit,
     (if (length(limiar_epidemico) == 1L && is.finite(limiar_epidemico)) ggplot2::geom_text(ggplot2::aes(x = 10, y = limiar_epidemico + 1, label = "Limiar Epid\u00eamico"))) +
     (if (nrow(nowcast_window)) ggplot2::scale_color_manual(
       name = NULL,
-      values = c("Nowcasting" = "red3"),
+      values = c("Nowcasting" = cor_nowcasting),
       labels = c("Nowcasting" = "Nowcasting")
     )) +
     ggplot2::scale_fill_manual(
       name = NULL,
-      values = c("Nowcasting" = "red3", "1" = "green", "2" = "yellow", "3" = "orange", "4" = "red3"),
+      values = c("Nowcasting" = cor_nowcasting, "1" = "green", "2" = "yellow", "3" = "orange", "4" = "red3"),
       labels = c(
         "Nowcasting" = "Nowcasting (IC 95%)",
         "1" = "Baixo Risco",
@@ -156,11 +157,11 @@ create_incidence_plot_novo <- function(nowcast_data, observed_data, weeks_limit,
     (if (length(limiar_epidemico) == 1L && is.finite(limiar_epidemico)) ggplot2::geom_hline(yintercept = limiar_epidemico, col = "red", show.legend = FALSE)) +
     (if (nrow(nowcast_window)) ggplot2::scale_color_manual(
       name = NULL,
-      values = c("Nowcasting" = "red3", "1" = "green", "2" = "yellow", "3" = "orange", "4" = "red"),
+      values = c("Nowcasting" = cor_nowcasting, "1" = "green", "2" = "yellow", "3" = "orange", "4" = "red"),
       labels = c("Nowcasting" = "Nowcasting", "1" = "Baixo Risco", "2" = "Receptivo", "3" = "Transmiss\u00e3o", "4" = "Alta atividade"),
       breaks = c("Nowcasting", "1", "2", "3", "4")
     )) +
-    ggplot2::scale_fill_manual(values = c("Nowcasting" = "red3"), guide = "none") +
+    ggplot2::scale_fill_manual(values = c("Nowcasting" = cor_nowcasting), guide = "none") +
     ggplot2::theme_minimal() +
     ggplot2::labs(x = NULL, y = NULL, title = "\u00daltimas 5 semanas") +
     ggplot2::theme(

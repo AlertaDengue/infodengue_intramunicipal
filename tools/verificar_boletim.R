@@ -1,4 +1,4 @@
-# Rscript tools/verificar_boletim.R /pasta/de/saida [dengue|misto|chikungunya|vazio|logos|nowcasting|numero-repetido|limiares-chik|clima-temperatura|clima-umidade|clima-combinado|clima-ausente] [gerar|validar|pdf]
+# Rscript tools/verificar_boletim.R /pasta/de/saida [dengue|misto|chikungunya|vazio|logos|nowcasting|nowcasting-misto|nowcasting-chik-baixo|nowcasting-chik-sem-sintomas|numero-repetido|limiares-chik|clima-temperatura|clima-umidade|clima-combinado|clima-ausente] [gerar|validar|pdf]
 args <- commandArgs(trailingOnly = TRUE)
 if (length(args) < 1L) stop("Informe uma pasta de saida.")
 scenario <- if (length(args) > 1L) args[2] else "dengue"
@@ -12,14 +12,20 @@ stopifnot(nrow(ref) == 28L, sum(ref$pop) == 249990)
 saveRDS(ref, file.path(saida, "referencia.rds"))
 notificacoes <- ler_tabela_local(file.path(base, "notificacoes.csv"))
 historico <- ler_tabela_local(file.path(base, "historico_alerta.csv"))
-if (scenario %in% c("misto", "chikungunya", "chikon-historico", "limiares-chik")) {
+cenarios_nowcasting <- c("nowcasting", "nowcasting-misto", "nowcasting-chik-baixo", "nowcasting-chik-sem-sintomas")
+if (scenario %in% c("misto", "chikungunya", "chikon-historico", "limiares-chik", cenarios_nowcasting[-1])) {
   chik <- notificacoes; chik$nu_notific <- paste0("C", chik$nu_notific); chik$cid10_codigo <- "A92.0"
+  if (scenario == "nowcasting-chik-baixo") {
+    recentes <- which(chik$ano_notif == 2026 & chik$se_notif %in% 20:26)
+    chik <- chik[c(which(chik$ano_notif == 2025), head(recentes, 19)), ]
+  }
+  if (scenario == "nowcasting-chik-sem-sintomas") chik$dt_sin_pri <- NA_character_
   hc <- historico; hc$arbo <- "chikon"
   if (scenario == "chikon-historico") {
     chik <- chik[chik$ano_notif < 2026, ]; hc <- hc[hc$SE < 202601, ]
     notificacoes <- dplyr::bind_rows(notificacoes, chik)
     historico <- dplyr::bind_rows(historico, hc)
-  } else if (scenario %in% c("misto", "limiares-chik")) {
+  } else if (scenario %in% c("misto", "limiares-chik", "nowcasting-misto", "nowcasting-chik-baixo")) {
     notificacoes <- dplyr::bind_rows(notificacoes, chik)
     historico <- dplyr::bind_rows(historico, hc)
   } else { notificacoes <- chik; historico <- hc }
@@ -67,7 +73,7 @@ qmd <- criar_qmd_boletim(
   limiar_epidemico_chik = if (scenario == "limiares-chik") 20 else NULL,
   limiar_posseason_chik = if (scenario == "limiares-chik") 4 else NULL,
   logo_direita = logo, overwrite = TRUE, config_climatica = config_climatica,
-  executar_nowcasting = identical(scenario, "nowcasting"), render = identical(acao, "pdf")
+  executar_nowcasting = scenario %in% cenarios_nowcasting, render = identical(acao, "pdf")
 )
 cat(qmd, "\n")
 
@@ -75,7 +81,7 @@ if (identical(acao, "validar")) {
   e <- new.env(parent = globalenv())
   e$params <- yaml::yaml.load(strsplit(paste(readLines(qmd), collapse = "\n"), "---", fixed = TRUE)[[1]][2])$params
   knitr::opts_knit$set(rmarkdown.pandoc.to = "latex")
-  if (scenario == "nowcasting") set.seed(20)
+  if (scenario %in% cenarios_nowcasting) set.seed(20)
   md <- withr::with_dir(saida, knitr::knit(qmd, output = "boletim-verificado.md", envir = e, quiet = TRUE))
   if (scenario == "vazio") {
     stopifnot(any(grepl("Não há notificações", readLines(file.path(saida, md)))))
@@ -96,13 +102,41 @@ if (identical(acao, "validar")) {
                 all(is.na(e$dados_api$clima_favoravel[e$dados_api$SE == 202636])))
     }
     if (scenario == "clima-umidade") stopifnot(!"tempmin" %in% names(e$dados_api))
-    if (scenario == "nowcasting") {
-      stopifnot(e$tem_nowcast, length(e$estados_nowcasting) == 5L,
-                all(grepl("^ajustado \\(Dmax = ", unlist(e$estados_nowcasting))),
-                all(c("ano_epi", "Median", "LI", "LS") %in% names(e$mun_nowcast)),
-                all(e$mun_nowcast$LI <= e$mun_nowcast$Median),
-                all(e$mun_nowcast$Median <= e$mun_nowcast$LS),
-                all(e$mun_nowcast$ano_epi <= lubridate::epiyear(e$fim_nowcast) * 100 + lubridate::epiweek(e$fim_nowcast)))
+    if (scenario %in% c("nowcasting", "nowcasting-misto")) {
+      esperados <- if (scenario == "nowcasting") "dengue" else c("dengue", "chikon")
+      stopifnot(e$tem_nowcast, identical(e$agravos_ajustados, esperados),
+                length(e$estados_nowcasting) == 5L * length(esperados),
+                all(startsWith(unlist(e$estados_nowcasting), "ajustado (Dmax = ")))
+      limite <- lubridate::epiyear(e$fim_nowcast) * 100 + lubridate::epiweek(e$fim_nowcast)
+      for (agravo in esperados) {
+        ajuste <- e$ajustes_nowcast[[agravo]]
+        series <- c(list(ajuste$mun_nowcast), lapply(ajuste$distritos, `[[`, "nowcast"))
+        for (serie in series) {
+          stopifnot(nrow(serie) > 0L, all(serie$LI <= serie$Median),
+                    all(serie$Median <= serie$LS), all(serie$ano_epi <= limite))
+        }
+      }
+    }
+    if (scenario == "nowcasting-misto") {
+      for (curva in c(list(e$rf_inc_mun_chikon), e$rf_inc_distritos_chikon)) {
+        camadas <- ggplot2::ggplot_build(curva)$data
+        stopifnot(identical(unique(camadas[[3]]$colour), "#486CD9"),
+                  identical(unique(camadas[[4]]$fill), "#486CD9"))
+      }
+    }
+    if (scenario == "nowcasting-chik-baixo") {
+      stopifnot(identical(e$agravos_ajustados, "dengue"),
+                startsWith(e$estados_nowcasting[["chikungunya - municipio"]], "não ajustado: menos de 20"),
+                nrow(e$nowcast_chikon$mun_nowcast) == 0L,
+                any(e$nowcast_chikon$mun_observados$total_Y > 0))
+    }
+    if (scenario == "nowcasting-chik-sem-sintomas") {
+      observado <- e$nowcast_chikon$mun_observados
+      estimativas <- e$nowcast_chikon$mun_nowcast
+      stopifnot(!e$tem_nowcast, e$estados_nowcasting[["chikungunya - municipio"]] == "sem dados",
+                nrow(estimativas) == 0L,
+                isTRUE(all.equal(observado$total_Y / e$cfg$populacao * 1e5, e$dados_api$p_inc100k)),
+                any(vapply(e$nowcast_chikon$distritos, function(d) any(d$observado$total_Y > 0), logical(1))))
     }
     if (scenario == "numero-repetido") {
       stopifnot(nrow(e$df_mun) == 7211L, nrow(e$df_mun_ok) == 6922L,

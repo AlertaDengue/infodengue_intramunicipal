@@ -7,6 +7,7 @@ format:
     include-in-header:
       - text: |
           \usepackage{fancyhdr}
+          \usepackage{float}
           \usepackage{graphicx}
           \usepackage[export]{adjustbox}
           \usepackage{xcolor}
@@ -163,47 +164,57 @@ semana_epi <- function(x) lubridate::floor_date(x, "week", week_start = 7)
 # simulacao (coeficientes ~ rmvn, casos ~ rnbinom), como no nowcaster.
 # - fim: ultimo dia da ultima semana epidemiologica completa; digitacoes posteriores
 #   sao descartadas e a ultima semana do modelo e a semana de `fim` (mesmo sem casos).
-# - janela de 30 semanas; Dmax = ultimo atraso antes do primeiro atraso sem casos nas
+# - pelo menos 20 casos elegiveis por ajuste, em 30 semanas; Dmax = ultimo atraso antes do primeiro atraso sem casos nas
 #   unidades somadas, entre 4 e 15; sem previsao alem de `fim`.
 # - protecao: se o limite superior passar de 3x a maior semana observada (ultimas 30
 #   semanas) nas semanas consolidadas, ou de 10x em qualquer semana, a unidade fica
 #   so com os casos observados.
 # Devolve uma lista nomeada por unidade: list(total = ...) ou NULL.
 estados_nowcasting <- list()
-nowcast_unidades <- function(dados, fim, wdw = 30, n_amostras = 1000) {
+nowcast_unidades <- function(dados, fim, prefixo, wdw = 30L, n_amostras = 1000L, min_casos = 20L) {
   unidades <- sort(unique(as.character(dados$unidade)))
   dados <- dados %>%
     filter(!is.na(dt_sin_pri), !is.na(dt_digita), dt_digita >= dt_sin_pri, dt_digita <= fim) %>%
     mutate(unidade = as.character(unidade))
   vazio <- stats::setNames(vector("list", length(unidades)), unidades)
-  marcar <- function(estado) for (u in unidades) estados_nowcasting[[u]] <<- estado
+  # estados identificados por agravo e unidade (ex.: "dengue - Centro")
+  marcar <- function(estado) for (u in unidades) estados_nowcasting[[paste0(prefixo, u)]] <<- estado
   if (!isTRUE(params$executar_nowcasting)) { marcar("desabilitado"); return(vazio) }
   if (!tem_mgcv_sz) { marcar("indisponivel (mgcv >= 1.8-41)"); return(vazio) }
   if (!nrow(dados)) { marcar("sem dados"); return(vazio) }
 
   tryCatch({
     Tmax <- semana_epi(fim)
+    inicio <- Tmax - 7L * (wdw - 1L)
     base <- dados %>%
       transmute(unidade, onset = semana_epi(dt_sin_pri), report = semana_epi(dt_digita)) %>%
       mutate(delay = as.integer(report - onset) %/% 7L) %>%
-      filter(onset >= Tmax - 7 * wdw)
+      filter(onset >= inicio)
     n_atraso <- tabulate(base$delay + 1, nbins = 16)
     buraco <- which(n_atraso == 0)[1]
     Dmax <- if (is.na(buraco)) 15 else min(15, max(4, buraco - 2))
     base <- filter(base, delay <= Dmax)
+    if (nrow(base) < min_casos) {
+      marcar(paste0("não ajustado: menos de ", min_casos, " casos elegíveis nas últimas ", wdw, " semanas"))
+      return(vazio)
+    }
 
-    semanas <- seq(Tmax - 7 * wdw, Tmax, by = 7)
-    grade <- tidyr::expand_grid(unidade = unidades, onset = semanas, delay = 0:Dmax) %>%
+    unidades_ajuste <- intersect(unidades, base$unidade)
+    for (u in setdiff(unidades, unidades_ajuste)) {
+      estados_nowcasting[[paste0(prefixo, u)]] <<- "sem casos elegíveis para ajuste"
+    }
+    semanas <- seq(inicio, Tmax, by = 7)
+    grade <- tidyr::expand_grid(unidade = unidades_ajuste, onset = semanas, delay = 0:Dmax) %>%
       mutate(Time = match(onset, semanas)) %>%
       left_join(count(base, unidade, onset, delay, name = "Y"), by = c("unidade", "onset", "delay")) %>%
       mutate(Y = coalesce(Y, 0L),
              Y = ifelse(onset + 7 * delay > Tmax, NA_integer_, Y),   # ainda nao digitado
-             unidade = factor(unidade, levels = unidades))
+             unidade = factor(unidade, levels = unidades_ajuste))
     obs  <- filter(grade, !is.na(Y))
     falt <- filter(grade, is.na(Y))
 
     k_delay <- min(10, Dmax + 1)
-    formula <- if (length(unidades) > 1) {
+    formula <- if (length(unidades_ajuste) > 1) {
       Y ~ unidade + s(Time, k = 10) + s(Time, unidade, bs = "sz", k = 6) +
         s(delay, k = k_delay) + s(delay, unidade, bs = "sz", k = min(5, k_delay))
     } else {
@@ -228,19 +239,19 @@ nowcast_unidades <- function(dados, fim, wdw = 30, n_amostras = 1000) {
              unidade = as.character(unidade))
 
     max_semanal <- dados %>%
-      filter(dt_sin_pri >= Tmax - 7 * wdw) %>%
+      filter(dt_sin_pri >= inicio) %>%
       count(unidade, onset = semana_epi(dt_sin_pri)) %>%
       group_by(unidade) %>% summarise(ref = max(n), .groups = "drop")
 
-    purrr::map(stats::setNames(unidades, unidades), function(u) {
+    purrr::map(stats::setNames(unidades_ajuste, unidades_ajuste), function(u) {
       r <- filter(resumo, unidade == u)
       ref <- max(1, max_semanal$ref[max_semanal$unidade == u])
       antigas <- filter(r, onset < Tmax - 7 * 3)
       if (any(r$LS > 10 * ref, na.rm = TRUE) || any(antigas$LS > 3 * ref, na.rm = TRUE)) {
-        estados_nowcasting[[u]] <<- paste0("descartado: intervalo instavel (Dmax = ", Dmax, ")")
+        estados_nowcasting[[paste0(prefixo, u)]] <<- paste0("descartado: intervalo instavel (Dmax = ", Dmax, ")")
         return(NULL)
       }
-      estados_nowcasting[[u]] <<- paste0("ajustado (Dmax = ", Dmax, ")")
+      estados_nowcasting[[paste0(prefixo, u)]] <<- paste0("ajustado (Dmax = ", Dmax, ")")
       list(total = transmute(r, dt_event = onset, Median, LI, LS))
     })
   }, error = function(e) {
@@ -542,8 +553,9 @@ df_distritos <- bind_rows(
 ```
 
 ```{r nowcasting, include=FALSE}
-# Nowcasting de dengue (opcional), com o modelo conjunto (ver nowcast_unidades):
-# um ajuste para o municipio e um ajuste unico para todos os agrupamentos.
+# Nowcasting de dengue e chikungunya (opcional), com o modelo conjunto (ver
+# nowcast_unidades): para cada agravo, um ajuste para o municipio e um ajuste unico
+# para todos os agrupamentos.
 # Ultima semana = ultima semana epidemiologica completa pela data de digitacao; a
 # semana corrente, incompleta, fica fora das curvas por inicio de sintomas.
 ultima_digitacao <- if (any(!is.na(df_mun$dt_digita))) max(df_mun$dt_digita, na.rm = TRUE) else as.Date(NA)
@@ -552,36 +564,68 @@ fim_nowcast <- if (is.na(ultima_digitacao)) {
   max(df_mun$dt_notific, df_mun$dt_sin_pri, na.rm = TRUE)
 } else if (lubridate::wday(ultima_digitacao) == 7) ultima_digitacao else semana_epi(ultima_digitacao) - 1
 
-dados_nowcast <- df_mun %>%
-  filter(arbo == "dengue", !is.na(dt_sin_pri), lubridate::epiyear(dt_sin_pri) >= ano_atual - 2)
-
-niveis_mun <- dados_api %>%
-  filter(arbo == "dengue") %>%
-  select(ano_epi = SE, nivel)
-
-mun_nowcast <- formatar_nowcast(
-  nowcast_unidades(mutate(dados_nowcast, unidade = "municipio"), fim_nowcast)[["municipio"]],
-  semana_atual)
-mun_observados <- observados_por_semana(dados_nowcast, niveis_mun, ano_atual - 1, fim_nowcast)
-tem_nowcast <- nrow(mun_nowcast) > 0
-
 nomes_distritos <- sort(unique(ref_bairros$distrito))
-dados_nowcast_distritos <- df_mun_ok %>%
-  filter(arbo == "dengue", !is.na(dt_sin_pri), lubridate::epiyear(dt_sin_pri) >= ano_atual - 2) %>%
-  mutate(unidade = distrito)
-nowcast_distritos <- nowcast_unidades(dados_nowcast_distritos, fim_nowcast)
+rotulo_agravo <- c(dengue = "dengue", chikon = "chikungunya")
 
-distritos_nowcast <- purrr::map(nomes_distritos, function(d) {
-  if (is.null(estados_nowcasting[[d]])) estados_nowcasting[[d]] <<- "sem casos alocados"
-  niveis_d <- df_distritos %>%
-    filter(arbo == "dengue", distrito == d) %>%
-    select(ano_epi = sem_not, nivel)
+# Usar o observado por início dos sintomas no mesmo eixo das estimativas.
+# Para chikungunya sem inícios registrados no recorte, manter as séries anteriores.
+se_inicio_curvas <- min(ultimas_semanas_epi(semana_atual, 53))
+observados_curva <- function(dados, niveis, alternativo = NULL) {
+  observado <- observados_por_semana(dados, niveis, ano_atual - 1, fim_nowcast) %>%
+    filter(ano_epi <= semana_atual)
+  if (!is.null(alternativo) &&
+      !any(observado$total_Y > 0 & observado$ano_epi >= se_inicio_curvas)) {
+    return(alternativo %>% filter(ano_epi <= semana_atual))
+  }
+  observado
+}
+
+nowcast_agravo <- function(agravo) {
+  prefixo <- paste0(rotulo_agravo[[agravo]], " - ")
+  dados_m <- df_mun %>%
+    filter(arbo == agravo, is.na(dt_sin_pri) | lubridate::epiyear(dt_sin_pri) >= ano_atual - 2)
+  historico_m <- dados_api %>% filter(arbo == agravo)
+  niveis_m <- historico_m %>% select(ano_epi = SE, nivel)
+  observado_m <- if (agravo == "chikon") {
+    historico_m %>% transmute(ano_epi = SE, total_Y = p_inc100k * cfg$populacao / 1e5, nivel)
+  }
+  ajuste_m <- nowcast_unidades(mutate(dados_m, unidade = "municipio"), fim_nowcast, prefixo)
+
+  dados_d <- df_mun_ok %>%
+    filter(arbo == agravo, is.na(dt_sin_pri) | lubridate::epiyear(dt_sin_pri) >= ano_atual - 2) %>%
+    mutate(unidade = distrito)
+  ajuste_d <- nowcast_unidades(dados_d, fim_nowcast, prefixo)
+
+  distritos <- purrr::map(nomes_distritos, function(d) {
+    chave <- paste0(prefixo, d)
+    if (is.null(estados_nowcasting[[chave]])) estados_nowcasting[[chave]] <<- "sem casos alocados"
+    serie_d <- df_distritos %>% filter(arbo == agravo, distrito == d)
+    niveis_d <- serie_d %>% select(ano_epi = sem_not, nivel)
+    observado_d <- if (agravo == "chikon") {
+      serie_d %>% transmute(ano_epi = sem_not, total_Y = casos, nivel)
+    }
+    list(
+      nowcast = formatar_nowcast(ajuste_d[[d]], semana_atual),
+      observado = observados_curva(filter(dados_d, distrito == d), niveis_d, observado_d)
+    )
+  }) %>% setNames(nomes_distritos)
+
   list(
-    nowcast = formatar_nowcast(nowcast_distritos[[d]], semana_atual),
-    observado = observados_por_semana(filter(dados_nowcast_distritos, distrito == d),
-                                      niveis_d, ano_atual - 1, fim_nowcast)
+    mun_nowcast = formatar_nowcast(ajuste_m[["municipio"]], semana_atual),
+    mun_observados = observados_curva(dados_m, niveis_m, observado_m),
+    distritos = distritos
   )
-}) %>% setNames(nomes_distritos)
+}
+
+ajustes_nowcast <- purrr::map(setNames(arbos, arbos), nowcast_agravo)
+nowcast_dengue <- ajustes_nowcast[["dengue"]]
+nowcast_chikon <- ajustes_nowcast[["chikon"]]
+
+exibe_nowcast <- function(serie) any(serie$ano_epi >= se_inicio_curvas & serie$ano_epi <= semana_atual)
+agravos_ajustados <- names(ajustes_nowcast)[vapply(ajustes_nowcast, function(ajuste) {
+  exibe_nowcast(ajuste$mun_nowcast) || any(vapply(ajuste$distritos, function(d) exibe_nowcast(d$nowcast), logical(1)))
+}, logical(1))]
+tem_nowcast <- length(agravos_ajustados) > 0L
 ```
 
 ```{r gerar_graficos, include=FALSE}
@@ -628,37 +672,32 @@ grafico_perdas <- function(agravo) {
 fig4 <- painel_agravos(grafico_perdas("dengue"), if (tem_chikon) grafico_perdas("chikungunya"))
 
 # @fig-incidencia-municipal - curva de incidencia municipal
-rf_inc_mun_dengon <- create_incidence_plot_novo(
-  nowcast_data = mun_nowcast,
-  observed_data = mun_observados %>% filter(ano_epi <= semana_atual),
-  weeks_limit = semana_atual,
-  breaks_1ano = breaks_1ano,
-  limiar_epidemico = limiar_epidemico,
-  title_suffix = paste0("Curva de incidência de dengue - ", cfg$municipio_nome, " até SE", week_atual),
-  include_zoom = FALSE,
-  convert_to_incidence = TRUE,
-  pop = cfg$populacao
-)
+rf_inc_mun_dengon <- if (tem_dengue) {
+  create_incidence_plot_novo(
+    nowcast_data = nowcast_dengue$mun_nowcast,
+    observed_data = nowcast_dengue$mun_observados,
+    weeks_limit = semana_atual,
+    breaks_1ano = breaks_1ano,
+    limiar_epidemico = limiar_epidemico,
+    title_suffix = paste0("Curva de incidência de dengue - ", cfg$municipio_nome, " até SE", week_atual),
+    include_zoom = FALSE,
+    convert_to_incidence = TRUE,
+    pop = cfg$populacao
+  )
+}
 
 rf_inc_mun_chikon <- if (tem_chikon) {
-  dados_api %>%
-    filter(arbo == "chikon", SE >= min(ultimas_semanas_epi(semana_atual, 53)), SE <= semana_atual) %>%
-    mutate(nivel = factor(nivel)) %>%
-    ggplot() +
-    geom_ribbon(aes(x = factor(SE), ymin = 0, ymax = p_inc100k, fill = nivel, group = 1), alpha = 0.3) +
-    geom_line(aes(x = factor(SE), y = p_inc100k, group = 1), color = "steelblue", linewidth = 1) +
-    geom_hline(yintercept = limiares_mem$chikon[["epidemico"]], color = "red", linetype = "dashed") +
-    scale_fill_manual(
-      name = NULL,
-      values = c("1" = "green", "2" = "yellow", "3" = "orange", "4" = "red"),
-      labels = c("1" = "Baixo Risco", "2" = "Receptivo", "3" = "Transmissão", "4" = "Alta atividade"),
-      breaks = c("1", "2", "3", "4")
-    ) +
-    scale_x_discrete(breaks = breaks_1ano) +
-    theme_minimal() +
-    theme(legend.position = "top", axis.text.x = element_text(angle = 45, hjust = 1)) +
-    labs(x = "Semanas epidemiológicas", y = "Incidência (casos por 100.000 hab.)",
-         title = paste0("Curva de incidência de chikungunya - ", cfg$municipio_nome, " até SE", week_atual))
+  create_incidence_plot_novo(
+    nowcast_data = nowcast_chikon$mun_nowcast,
+    observed_data = nowcast_chikon$mun_observados,
+    weeks_limit = semana_atual,
+    breaks_1ano = breaks_1ano,
+    limiar_epidemico = limiares_mem$chikon[["epidemico"]],
+    title_suffix = paste0("Curva de incidência de chikungunya - ", cfg$municipio_nome, " até SE", week_atual),
+    include_zoom = FALSE,
+    convert_to_incidence = TRUE,
+    pop = cfg$populacao
+  )
 }
 
 # @fig-clima - receptividade climatica
@@ -726,10 +765,10 @@ rt_mun <- painel_agravos(
 )
 
 # @fig-incidencia-dengue - curvas de incidencia de dengue por agrupamento
-rf_inc_distritos_dengon <- purrr::map(nomes_distritos, function(d) {
+rf_inc_distritos_dengon <- if (tem_dengue) purrr::map(nomes_distritos, function(d) {
   create_incidence_plot_novo(
-    nowcast_data = distritos_nowcast[[d]]$nowcast,
-    observed_data = distritos_nowcast[[d]]$observado %>% filter(ano_epi <= semana_atual),
+    nowcast_data = nowcast_dengue$distritos[[d]]$nowcast,
+    observed_data = nowcast_dengue$distritos[[d]]$observado,
     weeks_limit = semana_atual,
     breaks_1ano = breaks_1ano,
     limiar_epidemico = NA_real_,   # limiar municipal nao se aplica ao agrupamento
@@ -759,26 +798,19 @@ rf_map_distritos_dengon <- if (tem_dengue) mapa_agravo("dengue")
 
 # @fig-incidencia-chikon - curvas de incidencia de chikungunya por agrupamento
 if (tem_chikon) {
-  rf_inc_distritos_chikon <- df_distritos %>%
-    filter(arbo == "chikon", sem_not >= min(ultimas_semanas_epi(semana_atual, 53))) %>%
-    group_split(distrito) %>%
-    purrr::map(function(df_plot) {
-      ggplot(df_plot) +
-        geom_ribbon(aes(x = factor(sem_not), ymin = 0, ymax = inc, fill = factor(nivel), group = 1),
-                    alpha = 0.3) +
-        geom_line(aes(x = factor(sem_not), y = inc, group = 1), color = "steelblue", linewidth = 1) +
-        scale_fill_manual(
-          name = NULL,
-          values = c("1" = "green", "2" = "yellow", "3" = "orange", "4" = "red"),
-          labels = c("1" = "Baixo Risco", "2" = "Receptivo", "3" = "Transmissão", "4" = "Alta atividade"),
-          breaks = c("1", "2", "3", "4")
-        ) +
-        scale_x_discrete(breaks = breaks_1ano) +
-        theme_minimal() +
-        theme(legend.position = "top", axis.text.x = element_text(angle = 45, hjust = 1)) +
-        labs(x = "Semanas epidemiológicas", y = "Incidência (casos por 100.000 hab.)",
-             title = unique(df_plot$distrito))
-    })
+  rf_inc_distritos_chikon <- purrr::map(nomes_distritos, function(d) {
+    create_incidence_plot_novo(
+      nowcast_data = nowcast_chikon$distritos[[d]]$nowcast,
+      observed_data = nowcast_chikon$distritos[[d]]$observado,
+      weeks_limit = semana_atual,
+      breaks_1ano = breaks_1ano,
+      limiar_epidemico = NA_real_,   # limiar municipal nao se aplica ao agrupamento
+      title_suffix = d,
+      include_zoom = FALSE,
+      convert_to_incidence = TRUE,
+      pop = pop_distritos$pop[pop_distritos$distrito == d]
+    )
+  })
   rf_map_distritos_chikon <- mapa_agravo("chikon")
 }
 
@@ -903,45 +935,12 @@ tabela_indicadores <- tibble::tribble(
   "Receptividade", "Condições ambientais favoráveis para reprodução e competência do mosquito para transmissão de dengue baseado no clima e na presença de vírus",
   "Transmissão", "Indicação de transmissão sustentada de dengue, isso é, sequência de semanas com Rt > 1 atualmente ou recentemente",
   "Incidência", "Indica o quão alta é a incidência semanal atual em comparação com os valores históricos",
-  "Nível", "Nível de atenção para a situação da dengue calculado pelo Infodengue. Veja o Quadro de comparação do nível do Infodengue com os níveis do Plano de Contingência Nacional da Dengue do Ministério da Saúde."
+  "Nível", "Nível de atenção para a situação da dengue calculado pelo Infodengue."
 ) %>%
   kbl(booktabs = TRUE, align = c("l", "l"), linesep = "", col.names = NULL) %>%
-  kable_styling(latex_options = "basic", font_size = 10, position = "center") %>%
+  kable_styling(latex_options = c("basic", "HOLD_position"), font_size = 10, position = "center") %>%
   column_spec(1, width = "4cm", bold = TRUE) %>%
   column_spec(2, width = "10cm")
-
-# Anexo - Plano de Contingencia Nacional
-tabela_anexo <- tibble::tribble(
-  ~cor, ~nivel_atencao, ~situacao, ~nivel_contingencia, ~situacao_detalhada,
-  "Verde", "Condições não favoráveis para transmissão / baixo risco",
-  "Atividade viral baixa / temperatura ou umidade relativa baixa / poucos rumores no Twitter",
-  "Nenhuma ação de contingência necessária", "-",
-  "Amarelo", "Atenção: condições favoráveis com presença de circulação viral",
-  "Atividade viral presente (pelo menos 1 caso) / temperatura ou umidade relativa favoráveis ao vetor / presença de rumores no Twitter",
-  "Pré-contingência", "Condição climática favorece atividade do vetor",
-  "Laranja", "Transmissão sustentada",
-  "Incidência crescente porém dentro dos níveis históricos",
-  "Nível 0", "Incidência em ascensão por três semanas seguidas + introdução/reintrodução de novo sorotipo ou IP ultrapassar o limite de 1% ou aumento de rumores no Twitter na última semana.",
-  "Laranja", "Transmissão sustentada",
-  "Incidência crescente porém dentro dos níveis históricos",
-  "Nível 1", "Incidência permanecer em ascensão por quatro semanas consecutivas e/ou ocorra notificação de caso grave suspeito ou suspeita de óbito por dengue.",
-  "Vermelho", "Incidência alta",
-  "Incidência alta para os padrões históricos (acima de 90%)",
-  "Nível 2", "Número de casos notificados para o ano ultrapassar os do limite máximo com transmissão sustentada de acordo com o diagrama de controle e/ou ocorra um aglomerado de óbitos suspeitos por dengue.",
-  "Vermelho", "Incidência alta",
-  "Incidência alta para os padrões históricos (acima de 90%)",
-  "Nível 3", "Número de casos notificados para o ano ultrapassar os do limite máximo com transmissão sustentada de acordo com o diagrama de controle e de mortalidade por dengue nas últimas quatro semanas for maior ou igual a 0,06/100 mil habitantes."
-) %>%
-  kbl(booktabs = TRUE,
-      col.names = c("Cor", "Nível de Atenção", "Situação", "Nível de contingência", "Situação"),
-      align = c("c", "l", "l", "l", "l"), linesep = "", longtable = TRUE) %>%
-  kable_styling(latex_options = "repeat_header", font_size = 7, position = "center") %>%
-  column_spec(1, width = "2cm", bold = TRUE,
-              background = c("#369E36", "#C4BC10", "orange", "orange", "red", "red")) %>%
-  column_spec(2, width = "3.5cm") %>%
-  column_spec(3, width = "3cm") %>%
-  column_spec(4, width = "2.5cm") %>%
-  column_spec(5, width = "3.5cm")
 ```
 
 ```{r textos, include=FALSE}
@@ -1007,7 +1006,7 @@ Para a realização das análises foram utilizados os dados de notificação do 
 fig3
 ```
 
-Em `r ano_atual`, `r fmt(perda_total$perd)` das `r fmt(perda_total$notif)` notificações (`r fmt(perda_total$pct, 1)`%) não puderam ser alocadas em nenhum `r unid`. Foram identificadas `r n_divergencias_temporais` notificações com divergência entre data e código epidemiológico; os códigos informados foram preservados. Quando não há notificações alocadas de um agravo no ano analisado, seus níveis de alerta e Rt submunicipais ficam indisponíveis; zero alocado não significa ausência de casos no município. A @tbl-perdas apresenta o número de casos notificados e perdidos nas três últimas semanas epidemiológicas, e a @fig-perdas, a série do último ano.
+Em `r ano_atual`, `r fmt(perda_total$perd)` das `r fmt(perda_total$notif)` notificações (`r fmt(perda_total$pct, 1)`%) não puderam ser alocadas em nenhum `r unid`. Quando não há notificações alocadas de um agravo no ano analisado, seus níveis de alerta e Rt submunicipais ficam indisponíveis; zero alocado não significa ausência de casos no município. A @tbl-perdas apresenta o número de casos notificados e perdidos nas três últimas semanas epidemiológicas, e a @fig-perdas, a série do último ano.
 
 
 ```{r tbl-perdas}
@@ -1046,7 +1045,7 @@ A @tbl-limiares apresenta os limiares de incidência informados para o municípi
 tab_limiar
 ```
 
-A @fig-incidencia-municipal mostra a curva de incidência no município; as cores indicam o nível de alerta de cada semana, cuja relação com os níveis do Plano de Contingência Nacional está descrita no Anexo.
+A @fig-incidencia-municipal mostra a curva de incidência no município; as cores indicam o nível de alerta de cada semana.
 
 ```{r fig-incidencia-municipal, fig.cap=paste0("Curva de incidência ", leg_agravos, " em ", cfg$municipio_nome, " até a SE", week_atual, ". A linha vermelha horizontal indica o limiar epidêmico de cada agravo."), fig.width=7, fig.height=if (tem_chikon) 6 else 3.5, out.width="85%"}
 painel_agravos(rf_inc_mun_dengon, rf_inc_mun_chikon)
@@ -1114,7 +1113,7 @@ tabela_indicadores
 
 ## Notas
 
-- As curvas de dengue usam a semana de início dos sintomas; tabelas submunicipais e perdas usam a semana de notificação. Essas séries não são diretamente intercambiáveis. O histórico municipal é fornecido separadamente e pode divergir da base de notificações;
+- As curvas municipais e por agrupamento usam a semana de início dos sintomas quando disponível. Na ausência dessa informação para uma curva de chikungunya, o gráfico municipal usa o histórico de alerta e o de agrupamento usa a semana de notificação. Tabelas submunicipais e perdas usam a semana de notificação. O histórico municipal é fornecido separadamente e pode divergir da base de notificações;
 
 
 -   Os dados de notificação são fornecidos pela Secretaria de Saúde. Esses são dados ainda sujeitos a revisão;
@@ -1124,7 +1123,8 @@ if (length(estados_nowcasting)) {
   cat(paste0("- Estado do nowcasting por unidade: ", paste(paste(names(estados_nowcasting), unlist(estados_nowcasting), sep = ": "), collapse = "; "), ".\n\n"))
 }
 if (tem_nowcast) {
-  cat("-   Foi aplicado um modelo de nowcasting (correção da incidência atual em função do tempo até a notificação), ajustado em conjunto para todos os agrupamentos: a curva de atraso de digitação é comum, com desvios por agrupamento. O ajuste é exibido nas curvas de incidência, até a última semana epidemiológica completa; a semana corrente, incompleta, não aparece nessas curvas. A tabela municipal usa as estimativas fornecidas no histórico, quando disponíveis;\n\n")
+  cat(paste0("-   As curvas de ", lista_texto(unname(rotulo_agravo[agravos_ajustados])),
+             " exibem o nowcasting (correção da incidência pelo atraso de digitação) onde o ajuste foi aceito, até a última semana epidemiológica completa. Cada agravo tem um ajuste municipal separado e um ajuste conjunto para os agrupamentos. A tabela municipal usa as estimativas fornecidas no histórico, quando disponíveis;\n\n"))
 } else {
   cat("-   Não foi aplicado o modelo de nowcasting (correção da incidência atual em função do tempo até a notificação). A coluna de casos estimados usa somente estimativas informadas no histórico de alerta. Valores ausentes são identificados como indisponíveis;\n\n")
 }
@@ -1149,13 +1149,3 @@ Este é um projeto desenvolvido com apoio da SVS/MS e Fiocruz e resulta da parce
 ## Como citar
 
 INFODENGUE. Boletim Semanal Municipal de `r cfg$municipio_nome` - Semana `r week_atual`/`r ano_atual`. Brasil, `r ano_atual`.
-
-## Anexo
-
-Para facilitar a tomada de decisão, o quadro mostra a relação entre os níveis de atenção do Infodengue e os níveis do Plano de Contingência Nacional para Controle da Dengue.
-
-**Quadro 1:** Relação entre os níveis de atenção do Infodengue e o Plano de Contingência Nacional para Controle da Dengue.
-
-```{r tabela_anexo}
-tabela_anexo
-```

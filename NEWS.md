@@ -1,5 +1,7 @@
 # infodengueintramunicipal (desenvolvimento)
 
+- Estende o nowcasting municipal e por agrupamento à chikungunya, com mínimo de 20 registros elegíveis em 30 semanas por ajuste e linha e intervalo em azul (#24).
+- Atualiza os textos e a disposição de figuras e tabelas no boletim municipal (#25).
 - Atualiza o template municipal: chave composta de duplicatas e identificador por registro nas alocações, contagens e mapas (#20).
 - Adiciona limiares MEM próprios para chikungunya, com validação e herança individual dos valores de dengue.
 - Usa nowcasting conjunto com mgcv, corte na última semana completa e proteção contra intervalos instáveis.
