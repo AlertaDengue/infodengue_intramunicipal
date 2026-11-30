@@ -1,4 +1,4 @@
-testthat::test_that("create_incidence_plot_novo reproduz o comportamento principal da antiga", {
+testthat::test_that("create_incidence_plot_novo preserva os dados do grafico legado e colore o nowcasting em azul", {
   breaks <- c(202401, 202402, 202403)
   legacy_assign_globals(list(
     ano_atual = 2024,
@@ -36,7 +36,13 @@ testthat::test_that("create_incidence_plot_novo reproduz o comportamento princip
     title_suffix = "Curva teste"
   )
 
-  testthat::expect_equal(ggplot2::ggplot_build(antigo)$data, ggplot2::ggplot_build(novo)$data)
+  dados_antigo <- ggplot2::ggplot_build(antigo)$data
+  dados_novo <- ggplot2::ggplot_build(novo)$data
+  testthat::expect_identical(unique(dados_novo[[3]]$colour), "#486CD9")
+  testthat::expect_identical(unique(dados_novo[[4]]$fill), "#486CD9")
+  dados_antigo[[3]]$colour <- dados_novo[[3]]$colour
+  dados_antigo[[4]]$fill <- dados_novo[[4]]$fill
+  testthat::expect_equal(dados_antigo, dados_novo)
   testthat::expect_equal(novo$labels$title, "Curva teste")
 })
 
