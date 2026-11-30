@@ -65,9 +65,10 @@ o ano solicitado e os dois anteriores.
 
 Os códigos de semanas usam domingo como início e a regra de quatro dias
 (`lubridate::epiyear()`/`epiweek()`). Anos com SE 53 são preservados.
-Divergências entre códigos informados e datas são contabilizadas no boletim,
-sem recalcular os códigos silenciosamente. Códigos de semanas inexistentes são
-rejeitados. As três semanas finais são consecutivas, incluindo semanas sem casos.
+A execução emite um aviso com a contagem de divergências entre os códigos
+informados e as datas. Os códigos informados são preservados e semanas
+inexistentes são rejeitadas. As três semanas finais são consecutivas, incluindo
+semanas sem casos.
 
 O pareamento usa nomes normalizados e distância de Levenshtein até dois
 caracteres; escolhe o candidato mais próximo e não aloca empates. A base de
@@ -98,8 +99,10 @@ Casos observados nunca são rotulados automaticamente como estimativas.
 O gráfico climático usa as variáveis e os limiares de `config_climatica`.
 Ele não substitui o indicador municipal `receptivo`. O histórico municipal
 é uma fonte separada das notificações; totais e semanas podem divergir e devem
-ser conciliados pela equipe responsável. As curvas de dengue usam início dos
-sintomas; tabelas submunicipais e perdas usam a semana de notificação.
+ser conciliados pela equipe responsável. As curvas usam a semana de início
+dos sintomas. Sem essa informação, as curvas de chikungunya usam o histórico
+de alerta no município e a semana de notificação nos agrupamentos. Tabelas
+submunicipais e perdas usam a semana de notificação.
 O gráfico municipal de Rt usa `AlertTools::Rt()` sobre `casos_est`, com `casos`
 nas semanas sem estimativa. Rt e IC 95% são calculados na mesma série, com
 intervalo de geração específico por agravo; os indicadores do histórico são preservados.
@@ -315,19 +318,16 @@ limiar_epidemico_chik = 20,
 limiar_posseason_chik = 4
 ```
 
-O nowcasting vem desabilitado por padrão. Se solicitado, o boletim identifica
-por unidade os estados desabilitado, indisponível, sem dados, ajustado,
-descartado por intervalo instável ou falha.
-Falhas não são tratadas como ajustes bem-sucedidos. A curva apresenta o ajuste
-quando disponível; a tabela municipal usa `casos_est` do histórico. O modelo
-binomial negativo usa `mgcv`, com tendência e atraso comuns e desvios penalizados
-por agrupamento. Há um ajuste municipal separado e um ajuste conjunto para os
-agrupamentos, com janela de 30 semanas e atraso máximo adaptativo de 4 a 15
-semanas. As curvas por início de sintomas terminam na última semana completa
-da base de digitação, inclusive com nowcasting desabilitado. Sem datas de digitação,
-o ajuste fica indisponível e os casos observados são preservados. Intervalos instáveis
-são descartados e os casos observados continuam disponíveis. Dependências não
-são instaladas durante a renderização.
+O nowcasting vem desabilitado por padrão. Quando solicitado, o boletim informa
+o estado do ajuste por agravo e unidade. O modelo binomial negativo usa `mgcv`,
+com um ajuste municipal e um ajuste conjunto para os agrupamentos de cada
+agravo. Cada ajuste requer pelo menos 20 registros elegíveis nas últimas
+30 semanas epidemiológicas completas, com atraso máximo adaptativo de 4 a
+15 semanas. Curvas sem ajuste aceito continuam mostrando o observado.
+As curvas por início dos sintomas terminam na última semana completa da
+base de digitação, inclusive com nowcasting desabilitado. Sem datas de
+digitação, o ajuste fica indisponível. A tabela municipal usa `casos_est` do
+histórico de alerta. Dependências são instaladas antes da renderização.
 
 ## API e migração
 
