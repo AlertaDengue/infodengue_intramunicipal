@@ -18,15 +18,15 @@ e$params <- yaml::yaml.load(strsplit(paste(readLines(qmd),collapse='\n'),'---',f
 if (scenario == 'sem-digitacao-nowcasting') e$params$executar_nowcasting <- TRUE
 knitr::opts_knit$set(rmarkdown.pandoc.to='latex')
 r <- tryCatch({withr::with_dir(out,knitr::knit(qmd,output='avaliacao.md',envir=e,quiet=TRUE)); list(ok=TRUE)},error=function(err) list(ok=FALSE,erro=conditionMessage(err)))
-for(n in c('df_mun','df_mun_ok','df_bairros','mun_observados')) if(exists(n,e,inherits=FALSE)) r[[n]] <- nrow(get(n,e))
-if(exists('mun_observados',e,inherits=FALSE)) r$casos_observados <- sum(e$mun_observados$total_Y)
+for(n in c('df_mun','df_mun_ok','df_bairros')) if(exists(n,e,inherits=FALSE)) r[[n]] <- nrow(get(n,e))
+if (!is.null(e$nowcast_dengue)) r$casos_observados <- sum(e$nowcast_dengue$mun_observados$total_Y)
 jsonlite::write_json(r,file.path(out,'resultado.json'),auto_unbox=TRUE,pretty=TRUE)
 cat(jsonlite::toJSON(r,auto_unbox=TRUE),'\n')
 
 stopifnot(isTRUE(r$ok))
 if (scenario %in% c('sem-digitacao', 'sem-digitacao-nowcasting')) {
-  stopifnot(r$casos_observados == 7210L, nrow(e$mun_nowcast) == 0L)
-  if (scenario == 'sem-digitacao-nowcasting') stopifnot(e$estados_nowcasting$municipio == 'sem dados')
+  stopifnot(r$casos_observados == 7210L, nrow(e$nowcast_dengue$mun_nowcast) == 0L)
+  if (scenario == 'sem-digitacao-nowcasting') stopifnot(e$estados_nowcasting[["dengue - municipio"]] == 'sem dados')
 }
 if (scenario == 'sem-alocacao') {
   stopifnot(nrow(e$df_mun_ok) == 0L, nrow(e$df_bairros) > 0L,
