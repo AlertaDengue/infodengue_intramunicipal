@@ -505,15 +505,15 @@ fig7
 fig8
 ```
 
-## Situacao Submunicipal
+## Situacao Intramunicipal
 
-**Tabela 3:** Dengue por unidade submunicipal nas ultimas semanas epidemiologicas.
+**Tabela 3:** Dengue por unidade intramunicipal nas ultimas semanas epidemiologicas.
 
 ```{r tabela3}
 tab3
 ```
 
-```{r fig10, fig.cap=paste0("Curva de incidencia de dengue por unidade submunicipal ate a SE", week_atual, "."), fig.width=9, fig.height=5}
+```{r fig10, fig.cap=paste0("Curva de incidencia de dengue por unidade intramunicipal ate a SE", week_atual, "."), fig.width=9, fig.height=5}
 fig9
 ```
 
@@ -521,13 +521,13 @@ fig9
 fig10
 ```
 
-**Tabela 4:** Chikungunya por unidade submunicipal nas ultimas semanas epidemiologicas.
+**Tabela 4:** Chikungunya por unidade intramunicipal nas ultimas semanas epidemiologicas.
 
 ```{r tabela4}
 tab4
 ```
 
-```{r fig12, fig.cap=paste0("Curva de incidencia de chikungunya por unidade submunicipal ate a SE", week_atual, "."), fig.width=9, fig.height=5}
+```{r fig12, fig.cap=paste0("Curva de incidencia de chikungunya por unidade intramunicipal ate a SE", week_atual, "."), fig.width=9, fig.height=5}
 fig11
 ```
 
@@ -535,6 +535,6 @@ fig11
 fig12
 ```
 
-```{r fig14, fig.cap=paste0("Numero reprodutivo por unidade submunicipal ate a SE", week_atual, "."), fig.width=9, fig.height=6}
+```{r fig14, fig.cap=paste0("Numero reprodutivo por unidade intramunicipal ate a SE", week_atual, "."), fig.width=9, fig.height=6}
 fig13
 ```
