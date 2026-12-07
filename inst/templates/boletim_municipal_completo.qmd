@@ -1006,7 +1006,7 @@ Para a realização das análises foram utilizados os dados de notificação do 
 fig3
 ```
 
-Em `r ano_atual`, `r fmt(perda_total$perd)` das `r fmt(perda_total$notif)` notificações (`r fmt(perda_total$pct, 1)`%) não puderam ser alocadas em nenhum `r unid`. Quando não há notificações alocadas de um agravo no ano analisado, seus níveis de alerta e Rt submunicipais ficam indisponíveis; zero alocado não significa ausência de casos no município. A @tbl-perdas apresenta o número de casos notificados e perdidos nas três últimas semanas epidemiológicas, e a @fig-perdas, a série do último ano.
+Em `r ano_atual`, `r fmt(perda_total$perd)` das `r fmt(perda_total$notif)` notificações (`r fmt(perda_total$pct, 1)`%) não puderam ser alocadas em nenhum `r unid`. Quando não há notificações alocadas de um agravo no ano analisado, seus níveis de alerta e Rt intramunicipais ficam indisponíveis; zero alocado não significa ausência de casos no município. A @tbl-perdas apresenta o número de casos notificados e perdidos nas três últimas semanas epidemiológicas, e a @fig-perdas, a série do último ano.
 
 
 ```{r tbl-perdas}
@@ -1113,7 +1113,7 @@ tabela_indicadores
 
 ## Notas
 
-- As curvas municipais e por agrupamento usam a semana de início dos sintomas quando disponível. Na ausência dessa informação para uma curva de chikungunya, o gráfico municipal usa o histórico de alerta e o de agrupamento usa a semana de notificação. Tabelas submunicipais e perdas usam a semana de notificação. O histórico municipal é fornecido separadamente e pode divergir da base de notificações;
+- As curvas municipais e por agrupamento usam a semana de início dos sintomas quando disponível. Na ausência dessa informação para uma curva de chikungunya, o gráfico municipal usa o histórico de alerta e o de agrupamento usa a semana de notificação. Tabelas intramunicipais e perdas usam a semana de notificação. O histórico municipal é fornecido separadamente e pode divergir da base de notificações;
 
 
 -   Os dados de notificação são fornecidos pela Secretaria de Saúde. Esses são dados ainda sujeitos a revisão;
@@ -1130,7 +1130,7 @@ if (tem_nowcast) {
 }
 ```
 
--   A condição climática é calculada a partir das variáveis do histórico local e da configuração municipal registrada neste boletim. Semanas sem dados climáticos têm nível e receptividade submunicipais indisponíveis; a persistência do alerta reinicia após essas lacunas, sem repetir o clima anterior;
+-   A condição climática é calculada a partir das variáveis do histórico local e da configuração municipal registrada neste boletim. Semanas sem dados climáticos têm nível e receptividade intramunicipais indisponíveis; a persistência do alerta reinicia após essas lacunas, sem repetir o clima anterior;
 
 -   Os perfis sazonais de receptividade ambiental e de transmissão são calculados com base na série histórica disponível. O nível de alerta combina os indicadores disponíveis com os critérios e limiares configurados para o boletim;
 
